@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StockInsight - 실시간 라이브 대시보드</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&display=swap');
+        
+        :root {
+            --bg-dark: #060912;
+            --card-dark: #111827;
+            --accent: #3b82f6;
+            --up: #10b981;
+            --down: #ef4444;
+        }
+
+        body {
+            font-family: 'Inter', 'Noto Sans KR', sans-serif;
+            background-color: var(--bg-dark);
+            color: #f1f5f9;
+            overflow: hidden;
+        }
+
+        .glass-card {
+            background: rgba(17, 24, 39, 0.7);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .stock-up { color: var(--up); }
+        .stock-down { color: var(--down); }
+        
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #374151; border-radius: 10px; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        const INITIAL_STOCKS = [
+            { id: '005930', name: '삼성전자', category: 'KOSPI', price: 78500, change: 1.2, rev: '258조', per: 15.2, desc: "세계 최고의 반도체 및 전자제품 제조사" },
+            { id: '000660', name: 'SK하이닉스', category: 'KOSPI', price: 182400, change: -0.8, rev: '32조', per: 22.4, desc: "메모리 반도체 솔루션 리더" },
+            { id: 'AAPL', name: 'Apple Inc.', category: 'NASDAQ', price: 189.43, change: 0.45, rev: '$383B', per: 28.5, desc: "혁신적인 모바일 기기 및 서비스 기업" },
+            { id: 'TSLA', name: 'Tesla', category: 'NASDAQ', price: 174.60, change: -2.3, rev: '$96B', per: 42.1, desc: "지속 가능한 에너지와 전기차 선구자" },
+            { id: 'NVDA', name: 'NVIDIA', category: 'NASDAQ', price: 894.52, change: 3.12, rev: '$60B', per: 75.2, desc: "AI 컴퓨팅 및 그래픽 기술의 정점" },
+            { id: '035420', name: 'NAVER', category: 'KOSPI', price: 188200, change: 0.5, rev: '9.6조', per: 18.2, desc: "대한민국 최대의 검색 포털 및 플랫폼" }
+        ];
+
+        const App = () => {
+            const [stocks, setStocks] = useState(INITIAL_STOCKS);
+            const [selectedId, setSelectedId] = useState('005930');
+            const [activeNav, setActiveNav] = useState('home');
+            const [historyData, setHistoryData] = useState({});
+            const chartRef = useRef(null);
+            const mainChartInstance = useRef(null);
+
+            const selectedStock = useMemo(() => stocks.find(s => s.id === selectedId), [stocks, selectedId]);
+
+            useEffect(() => {
+                const initialHistory = {};
+                INITIAL_STOCKS.forEach(s => {
+                    initialHistory[s.id] = Array.from({length: 30}, () => s.price * (0.98 + Math.random() * 0.04));
+                });
+                setHistoryData(initialHistory);
+            }, []);
+
+            useEffect(() => {
+                const interval = setInterval(() => {
+                    setStocks(prev => prev.map(s => {
+                        const volatility = s.category === 'NASDAQ' ? 0.003 : 0.0015;
+                        const move = 1 + (Math.random() * volatility * 2 - volatility);
+                        const newPrice = s.price * move;
+                        const original = INITIAL_STOCKS.find(i => i.id === s.id).price;
+                        const newChange = ((newPrice - original) / original * 100).toFixed(2);
+                        return { ...s, price: parseFloat(newPrice.toFixed(s.category === 'NASDAQ' ? 2 : 0)), change: parseFloat(newChange) };
+                    }));
+
+                    setHistoryData(prev => {
+                        const next = { ...prev };
+                        Object.keys(next).forEach(id => {
+                            const cur = stocks.find(s => s.id === id);
+                            if (cur) {
+                                const newPoint = cur.price;
+                                next[id] = [...next[id].slice(1), newPoint];
+                            }
+                        });
+                        return next;
+                    });
+                }, 3000);
+                return () => clearInterval(interval);
+            }, [stocks]);
+
+            useEffect(() => {
+                if (!chartRef.current || !historyData[selectedId]) return;
+                const ctx = chartRef.current.getContext('2d');
+                if (mainChartInstance.current) mainChartInstance.current.destroy();
+
+                const isUp = selectedStock.change >= 0;
+                const color = isUp ? '#10b981' : '#ef4444';
+                const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+                gradient.addColorStop(0, isUp ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)');
+                gradient.addColorStop(1, 'rgba(0,0,0,0)');
+
+                mainChartInstance.current = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: Array.from({length: 30}, (_, i) => `${i}:00`),
+                        datasets: [{
+                            data: historyData[selectedId],
+                            borderColor: color,
+                            borderWidth: 3,
+                            fill: true,
+                            backgroundColor: gradient,
+                            tension: 0.4,
+                            pointRadius: 0
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { display: false },
+                            y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#6b7280' } }
+                        }
+                    }
+                });
+            }, [selectedId, historyData, stocks]);
+
+            useEffect(() => { lucide.createIcons(); }, [activeNav, selectedId, stocks]);
+
+            return (
+                <div className="flex h-screen w-screen overflow-hidden bg-[#060912]">
+                    <aside className="w-64 bg-[#020617] border-r border-slate-800 flex flex-col p-6">
+                        <div className="flex items-center gap-2 text-blue-500 mb-10">
+                            <i data-lucide="trending-up" className="w-8 h-8 stroke-[3px]"></i>
+                            <h1 className="text-2xl font-black tracking-tighter text-white">INSIGHT</h1>
+                        </div>
+                        <nav className="flex-1 space-y-2">
+                            {['home', 'market', 'watchlist', 'news'].map(id => (
+                                <button key={id} onClick={() => setActiveNav(id)} className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${activeNav === id ? 'bg-blue-600 text-white' : 'text-slate-500 hover:text-white'}`}>
+                                    <i data-lucide={id === 'home' ? 'home' : id === 'market' ? 'globe' : id === 'watchlist' ? 'star' : 'newspaper'} className="w-5 h-5"></i> 
+                                    {id.charAt(0).toUpperCase() + id.slice(1)}
+                                </button>
+                            ))}
+                        </nav>
+                    </aside>
+
+                    <main className="flex-1 flex flex-col overflow-hidden">
+                        <header className="h-14 border-b border-slate-800 bg-[#020617] flex items-center px-6 gap-8 shrink-0">
+                             <div className="flex items-center gap-2"><span className="text-[10px] font-bold text-slate-500 uppercase">KOSPI</span> <span className="text-sm font-bold">2,674.33</span> <span className="text-[10px] text-emerald-500">+0.12%</span></div>
+                             <div className="flex items-center gap-2"><span className="text-[10px] font-bold text-slate-500 uppercase">NASDAQ</span> <span className="text-sm font-bold">16,175.09</span> <span className="text-[10px] text-emerald-500">+1.45%</span></div>
+                             <div className="ml-auto flex items-center gap-4"><span className="text-[10px] font-bold text-emerald-500 bg-emerald-500/10 px-3 py-1 rounded-full animate-pulse">LIVE MARKET</span></div>
+                        </header>
+
+                        <div className="flex-1 flex overflow-hidden">
+                            <div className="flex-1 p-8 flex flex-col gap-8 overflow-y-auto custom-scrollbar">
+                                <div className="flex justify-between items-end">
+                                    <div>
+                                        <div className="text-xs font-black text-blue-500 uppercase tracking-widest mb-1">{selectedStock.category} • {selectedStock.id}</div>
+                                        <h2 className="text-5xl font-black tracking-tighter mb-4">{selectedStock.name}</h2>
+                                        <div className="flex items-center gap-6">
+                                            <div className="text-4xl font-black">{selectedStock.price.toLocaleString()}</div>
+                                            <div className={`text-xl font-bold px-3 py-1 rounded-lg ${selectedStock.change >= 0 ? 'bg-emerald-500/10 text-emerald-500' : 'bg-red-500/10 text-red-500'}`}>
+                                                {selectedStock.change >= 0 ? '▲' : '▼'} {Math.abs(selectedStock.change)}%
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="glass-card rounded-[2.5rem] p-8 h-[450px] flex flex-col shrink-0">
+                                    <div className="flex justify-between items-center mb-6">
+                                        <div className="flex gap-1">
+                                            {['1D', '1W', '1M', '1Y', 'ALL'].map(t => (
+                                                <button key={t} className={`px-4 py-2 text-[10px] font-black rounded-xl ${t === '1D' ? 'bg-blue-600' : 'text-slate-500'}`}>{t}</button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="flex-1 min-h-0"><canvas ref={chartRef}></canvas></div>
+                                </div>
+
+                                <div className="grid grid-cols-4 gap-4 shrink-0">
+                                    {['Market Cap', 'P/E Ratio', 'Volume', 'Dividend'].map((l, i) => (
+                                        <div key={i} className="glass-card p-5 rounded-[1.5rem]">
+                                            <div className="text-[10px] font-black text-slate-500 uppercase mb-2">{l}</div>
+                                            <div className="text-xl font-black">{i === 0 ? selectedStock.rev : i === 1 ? selectedStock.per : '1.2M'}</div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="w-80 border-l border-slate-800 bg-[#020617]/50 p-4 space-y-2 overflow-y-auto custom-scrollbar">
+                                <h3 className="text-[10px] font-black uppercase text-slate-500 p-2">Market Overview</h3>
+                                {stocks.map(s => (
+                                    <div key={s.id} onClick={() => setSelectedId(s.id)} className={`p-4 rounded-2xl flex items-center justify-between cursor-pointer transition-all ${selectedId === s.id ? 'bg-blue-600/20 border border-blue-500/50' : 'hover:bg-slate-800'}`}>
+                                        <div>
+                                            <div className="text-sm font-black">{s.name}</div>
+                                            <div className="text-[10px] text-slate-500 uppercase">{s.category}</div>
+                                        </div>
+                                        <div className="text-right">
+                                            <div className="text-sm font-black">{s.price.toLocaleString()}</div>
+                                            <div className={`text-[10px] font-black ${s.change >= 0 ? 'text-emerald-500' : 'text-red-500'}`}>{s.change}%</div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
